@@ -10,12 +10,21 @@ Google ドライブの **マイドライブ直下「マークダウン」フォ�
 - 同じドライブ内の画像を Base64 data URI として埋め込み表示
 - 本文中の相対 `.md` リンクでアプリ内を移動
 
+## ドキュメント
+
+| ドキュメント | 内容 |
+| --- | --- |
+| [アーキテクチャ](docs/architecture.md) | 全体構成、ファイルの責務、サーバ API、状態管理、GAS の制約と設計判断 |
+| [レンダリングの仕組み](docs/rendering-pipeline.md) | Markdown → HTML の変換パイプライン、Mermaid / 画像 / リンクの扱い |
+| [パス解決の仕組み](docs/path-resolution.md) | 相対パスを Drive 上のファイルに対応づけるアルゴリズム |
+
 ## ファイル構成
 
 ```
 markdown_viewer/
 ├── .clasp.json.sample   # clasp 設定のひな形（.clasp.json は Git 管理外）
 ├── .claspignore
+├── docs/                # 解説ドキュメント
 └── src/
     ├── appsscript.json  # マニフェスト（Web アプリ設定・OAuth スコープ）
     ├── Code.gs          # doGet とクライアント向け API
