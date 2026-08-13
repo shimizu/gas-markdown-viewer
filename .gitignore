@@ -1,0 +1,22 @@
+# clasp — scriptId を含むので公開しない（.clasp.json.sample を参照）
+.clasp.json
+.clasprc.json
+
+# デプロイ ID / Web アプリ URL などを控えたメモ
+DEPLOYMENT.md
+*.local
+*.local.*
+
+# 依存関係
+node_modules/
+
+# OS / エディタ
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# 作業ファイル
+*.bak
+*.log

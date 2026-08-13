@@ -1,0 +1,463 @@
+<script>
+(function () {
+  'use strict';
+
+  var els = {
+    breadcrumb: document.getElementById('breadcrumb'),
+    listing: document.getElementById('listing'),
+    document: document.getElementById('document'),
+    sidebar: document.getElementById('sidebar'),
+    scrim: document.getElementById('scrim'),
+    menuToggle: document.getElementById('menu-toggle'),
+    content: document.querySelector('.content')
+  };
+
+  var rootFolderId = null;
+  var listingCache = {};      // folderId -> apiListFolder の結果
+  var currentFolderId = null;
+  var currentFileId = null;
+  var renderToken = 0;        // 描画中に別ページへ移った場合の打ち切り用
+
+  // Mermaid は ESM なので読み込み完了を待つ必要がある
+  var mermaidReady = new Promise(function (resolve) {
+    if (window.mermaid) { resolve(window.mermaid); return; }
+    window.addEventListener('mermaid-ready', function () { resolve(window.mermaid); }, { once: true });
+    setTimeout(function () { resolve(window.mermaid || null); }, 15000);
+  });
+
+
+  // ---------- サーバ呼び出し ----------
+
+  /**
+   * google.script.run を Promise 化する。
+   * サーバ側は例外を {error} に変換して返すので、それも reject 扱いにする。
+   */
+  function call(name) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    return new Promise(function (resolve, reject) {
+      var runner = google.script.run
+        .withSuccessHandler(function (res) {
+          if (res && res.error) reject(new Error(res.error));
+          else resolve(res);
+        })
+        .withFailureHandler(function (err) {
+          reject(new Error((err && err.message) || '通信に失敗しました。'));
+        });
+      runner[name].apply(runner, args);
+    });
+  }
+
+
+  // ---------- ルーティング ----------
+
+  function parseHash() {
+    var m = /^#\/(f|d)\/([^/?]+)/.exec(location.hash || '');
+    if (!m) return { type: 'folder', id: null };
+    return { type: m[1] === 'd' ? 'doc' : 'folder', id: decodeURIComponent(m[2]) };
+  }
+
+  function navigateToFolder(id) {
+    location.hash = '#/f/' + encodeURIComponent(id);
+  }
+
+  function navigateToDoc(id) {
+    location.hash = '#/d/' + encodeURIComponent(id);
+  }
+
+  function handleRoute() {
+    var route = parseHash();
+    closeSidebar();
+
+    if (route.type === 'doc') {
+      showDocument(route.id);
+    } else {
+      showFolder(route.id || rootFolderId);
+    }
+  }
+
+
+  // ---------- フォルダ表示 ----------
+
+  function loadListing(folderId) {
+    var key = folderId || '__root__';
+    if (listingCache[key]) return Promise.resolve(listingCache[key]);
+    return call('apiListFolder', folderId).then(function (listing) {
+      listingCache[key] = listing;
+      listingCache[listing.id] = listing;
+      return listing;
+    });
+  }
+
+  function showFolder(folderId) {
+    var token = ++renderToken;
+    currentFileId = null;
+    setDocumentState('読み込み中…');
+
+    loadListing(folderId).then(function (listing) {
+      if (token !== renderToken) return;
+      if (!rootFolderId) rootFolderId = listing.breadcrumb[0].id;
+      currentFolderId = listing.id;
+      renderBreadcrumb(listing.breadcrumb, null);
+      renderListing(listing);
+
+      var count = listing.folders.length + listing.files.length;
+      setDocumentState(count === 0
+        ? 'このフォルダには表示できるものがありません。'
+        : '左の一覧からファイルを選んでください。');
+    }).catch(function (err) {
+      if (token !== renderToken) return;
+      setDocumentState(err.message, true);
+    });
+  }
+
+  function renderListing(listing) {
+    els.listing.textContent = '';
+
+    if (listing.folders.length === 0 && listing.files.length === 0) {
+      els.listing.appendChild(el('div', { className: 'listing-empty' }, '（空のフォルダ）'));
+      return;
+    }
+
+    listing.folders.forEach(function (folder) {
+      els.listing.appendChild(listingItem('📁', folder.name, function () {
+        navigateToFolder(folder.id);
+      }, false));
+    });
+
+    listing.files.forEach(function (file) {
+      els.listing.appendChild(listingItem('📄', file.name, function () {
+        navigateToDoc(file.id);
+      }, file.id === currentFileId));
+    });
+  }
+
+  function listingItem(icon, name, onClick, isActive) {
+    var button = el('button', {
+      className: 'listing-item' + (isActive ? ' is-active' : ''),
+      type: 'button',
+      title: name
+    });
+    button.appendChild(el('span', { className: 'icon' }, icon));
+    button.appendChild(el('span', { className: 'label' }, name));
+    button.addEventListener('click', onClick);
+    return button;
+  }
+
+  function renderBreadcrumb(trail, currentName) {
+    els.breadcrumb.textContent = '';
+
+    trail.forEach(function (node, index) {
+      var isLast = index === trail.length - 1 && !currentName;
+      if (index > 0) els.breadcrumb.appendChild(el('span', { className: 'separator' }, '›'));
+
+      if (isLast) {
+        els.breadcrumb.appendChild(el('span', { className: 'current' }, node.name));
+      } else {
+        var link = el('a', { href: 'javascript:void(0)' }, node.name);
+        link.addEventListener('click', function (event) {
+          event.preventDefault();
+          navigateToFolder(node.id);
+        });
+        els.breadcrumb.appendChild(link);
+      }
+    });
+  }
+
+
+  // ---------- ドキュメント表示 ----------
+
+  function showDocument(fileId) {
+    var token = ++renderToken;
+    currentFileId = fileId;
+    setDocumentState('読み込み中…');
+
+    call('apiGetDocument', fileId).then(function (doc) {
+      if (token !== renderToken) return;
+
+      renderBreadcrumb(doc.breadcrumb, null);
+      document.title = doc.name;
+      renderMarkdown(doc, token);
+
+      // サイドバーを、開いたファイルと同じフォルダの内容に合わせる
+      loadListing(doc.parentId).then(function (listing) {
+        if (token !== renderToken) return;
+        if (!rootFolderId) rootFolderId = listing.breadcrumb[0].id;
+        currentFolderId = listing.id;
+        renderListing(listing);
+      }).catch(function () { /* 一覧が出せなくても本文は表示する */ });
+    }).catch(function (err) {
+      if (token !== renderToken) return;
+      setDocumentState(err.message, true);
+    });
+  }
+
+  function renderMarkdown(doc, token) {
+    var html;
+    try {
+      html = marked.parse(stripFrontMatter(doc.markdown));
+    } catch (e) {
+      setDocumentState('Markdown の解析に失敗しました: ' + e.message, true);
+      return;
+    }
+
+    var clean = DOMPurify.sanitize(html, {
+      ADD_ATTR: ['data-drive-src', 'target'],
+      ADD_TAGS: ['details', 'summary']
+    });
+
+    els.document.innerHTML = clean;
+    els.content.scrollTop = 0;
+
+    assignHeadingIds();
+    resolveImages(doc.id, token);
+    wireLinks(doc.id, token);
+    renderMermaid(token);
+  }
+
+  /** 先頭の YAML フロントマターを取り除く */
+  function stripFrontMatter(text) {
+    return String(text || '').replace(/^﻿?---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
+  }
+
+  /** 見出しに id を振ってページ内アンカーを効くようにする */
+  function assignHeadingIds() {
+    var used = {};
+    els.document.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach(function (heading) {
+      if (heading.id) return;
+      var base = slugify(heading.textContent) || 'section';
+      var slug = base;
+      var n = 1;
+      while (used[slug]) slug = base + '-' + (++n);
+      used[slug] = true;
+      heading.id = slug;
+    });
+  }
+
+  function slugify(text) {
+    return String(text).trim().toLowerCase()
+      .replace(/[\s]+/g, '-')
+      .replace(/[^\w぀-ヿ㐀-鿿\-]/g, '');
+  }
+
+
+  // ---------- 画像の解決 ----------
+
+  function resolveImages(fileId, token) {
+    var images = Array.prototype.slice.call(els.document.querySelectorAll('img[data-drive-src]'));
+    if (images.length === 0) return;
+
+    var paths = [];
+    images.forEach(function (img) {
+      var path = img.getAttribute('data-drive-src');
+      if (paths.indexOf(path) === -1) paths.push(path);
+    });
+
+    call('apiResolveAssets', fileId, paths).then(function (res) {
+      if (token !== renderToken) return;
+      var assets = res.assets || {};
+
+      images.forEach(function (img) {
+        var entry = assets[img.getAttribute('data-drive-src')];
+        if (entry && entry.ok) {
+          img.src = entry.dataUri;
+          img.removeAttribute('data-drive-src');
+        } else {
+          var reason = (entry && entry.error) || '解決できませんでした';
+          img.replaceWith(el('span', { className: 'placeholder' },
+            '🖼 ' + img.getAttribute('data-drive-src') + ' — ' + reason));
+        }
+      });
+    }).catch(function (err) {
+      if (token !== renderToken) return;
+      images.forEach(function (img) {
+        img.replaceWith(el('span', { className: 'placeholder' },
+          '🖼 画像を読み込めませんでした — ' + err.message));
+      });
+    });
+  }
+
+
+  // ---------- リンクの配線 ----------
+
+  function wireLinks(fileId, token) {
+    var docLinks = [];
+    var paths = [];
+
+    els.document.querySelectorAll('a[href]').forEach(function (anchor) {
+      var href = anchor.getAttribute('href');
+
+      if (/^(https?:|mailto:|tel:)/i.test(href)) {
+        anchor.target = '_blank';
+        anchor.rel = 'noopener noreferrer';
+        return;
+      }
+
+      if (href.charAt(0) === '#') {
+        anchor.addEventListener('click', function (event) {
+          event.preventDefault();
+          scrollToAnchor(href.slice(1));
+        });
+        return;
+      }
+
+      var pathOnly = href.split('#')[0].split('?')[0];
+      if (!/\.(md|markdown)$/i.test(pathOnly)) return;
+
+      docLinks.push({ anchor: anchor, path: pathOnly });
+      if (paths.indexOf(pathOnly) === -1) paths.push(pathOnly);
+    });
+
+    if (paths.length === 0) return;
+
+    call('apiResolveLinks', fileId, paths).then(function (res) {
+      if (token !== renderToken) return;
+      var links = res.links || {};
+
+      docLinks.forEach(function (item) {
+        var targetId = links[item.path];
+        if (!targetId) {
+          item.anchor.title = 'リンク先が見つかりません: ' + item.path;
+          return;
+        }
+        item.anchor.addEventListener('click', function (event) {
+          event.preventDefault();
+          navigateToDoc(targetId);
+        });
+      });
+    }).catch(function () { /* リンクが張れなくても本文表示は続ける */ });
+  }
+
+  function scrollToAnchor(rawId) {
+    var id;
+    try { id = decodeURIComponent(rawId); } catch (e) { id = rawId; }
+    var target = document.getElementById(id) || document.getElementById(slugify(id));
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+
+  // ---------- Mermaid ----------
+
+  function renderMermaid(token) {
+    var nodes = Array.prototype.slice.call(els.document.querySelectorAll('pre.mermaid'));
+    if (nodes.length === 0) return;
+
+    mermaidReady.then(function (mermaid) {
+      if (token !== renderToken) return;
+      if (!mermaid) {
+        nodes.forEach(function (node) { node.classList.add('is-error'); });
+        return;
+      }
+      return mermaid.run({ nodes: nodes, suppressErrors: true });
+    }).catch(function (err) {
+      if (token !== renderToken) return;
+      nodes.forEach(function (node) {
+        node.classList.add('is-error');
+        node.textContent = 'Mermaid の描画に失敗しました: ' + err.message;
+      });
+    });
+  }
+
+
+  // ---------- marked の設定 ----------
+
+  /** marked のバージョン差（トークン渡し / 引数渡し）を吸収する */
+  function asToken(first, second, keys) {
+    if (first && typeof first === 'object') return first;
+    var token = {};
+    token[keys[0]] = first;
+    token[keys[1]] = second;
+    return token;
+  }
+
+  marked.use({
+    gfm: true,
+    breaks: false,
+    renderer: {
+      code: function (a, b) {
+        var token = asToken(a, b, ['text', 'lang']);
+        var text = token.text || '';
+        var lang = String(token.lang || '').trim().split(/\s+/)[0];
+
+        if (lang.toLowerCase() === 'mermaid') {
+          return '<pre class="mermaid">' + escapeHtml(text) + '</pre>';
+        }
+
+        if (lang && window.hljs && hljs.getLanguage(lang)) {
+          var highlighted = hljs.highlight(text, { language: lang, ignoreIllegals: true }).value;
+          return '<pre><code class="hljs language-' + escapeHtml(lang) + '">' +
+                 highlighted + '</code></pre>';
+        }
+
+        return '<pre><code class="hljs">' + escapeHtml(text) + '</code></pre>';
+      },
+
+      image: function (a, b, c) {
+        var token = (a && typeof a === 'object') ? a : { href: a, title: b, text: c };
+        var href = String(token.href || '');
+        var attrs = ' alt="' + escapeHtml(token.text || '') + '"' +
+                    (token.title ? ' title="' + escapeHtml(token.title) + '"' : '');
+
+        // 外部 URL はそのまま。Drive 上の相対パスは data-drive-src に退避して
+        // 404 を出さず、あとから data URI に差し替える。
+        if (/^(https?:|data:)/i.test(href)) {
+          return '<img src="' + escapeHtml(href) + '"' + attrs + '>';
+        }
+        return '<img data-drive-src="' + escapeHtml(href) + '"' + attrs + '>';
+      }
+    }
+  });
+
+
+  // ---------- 小物 ----------
+
+  function el(tag, props, text) {
+    var node = document.createElement(tag);
+    if (props) Object.keys(props).forEach(function (key) { node[key] = props[key]; });
+    if (text != null) node.appendChild(document.createTextNode(text));
+    return node;
+  }
+
+  function escapeHtml(text) {
+    return String(text)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function setDocumentState(message, isError) {
+    els.document.textContent = '';
+    els.document.appendChild(
+      el('div', { className: 'state' + (isError ? ' is-error' : '') }, message));
+  }
+
+  function openSidebar() {
+    els.sidebar.classList.add('is-open');
+    els.scrim.hidden = false;
+  }
+
+  function closeSidebar() {
+    els.sidebar.classList.remove('is-open');
+    els.scrim.hidden = true;
+  }
+
+  els.menuToggle.addEventListener('click', function () {
+    if (els.sidebar.classList.contains('is-open')) closeSidebar();
+    else openSidebar();
+  });
+  els.scrim.addEventListener('click', closeSidebar);
+
+
+  // ---------- 起動 ----------
+
+  window.addEventListener('hashchange', handleRoute);
+
+  setDocumentState('読み込み中…');
+  loadListing(null).then(function (listing) {
+    rootFolderId = listing.breadcrumb[0].id;
+    handleRoute();
+  }).catch(function (err) {
+    setDocumentState(err.message, true);
+  });
+})();
+</script>
