@@ -9,6 +9,9 @@
     sidebar: document.getElementById('sidebar'),
     scrim: document.getElementById('scrim'),
     menuToggle: document.getElementById('menu-toggle'),
+    themeToggle: document.getElementById('theme-toggle'),
+    hljsLight: document.getElementById('hljs-light'),
+    hljsDark: document.getElementById('hljs-dark'),
     content: document.querySelector('.content')
   };
 
@@ -24,6 +27,65 @@
     window.addEventListener('mermaid-ready', function () { resolve(window.mermaid); }, { once: true });
     setTimeout(function () { resolve(window.mermaid || null); }, 15000);
   });
+
+
+  // ---------- テーマ ----------
+
+  var THEME_KEY = 'markdown-viewer:theme';
+  var THEME_ORDER = ['auto', 'light', 'dark'];
+  var THEME_LABEL = {
+    auto: { icon: '🖥', text: 'テーマ: 自動（OS の設定に従う）' },
+    light: { icon: '☀', text: 'テーマ: ライト' },
+    dark: { icon: '🌙', text: 'テーマ: ダーク' }
+  };
+
+  var darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+  var themeMode = readStoredTheme();
+
+  function readStoredTheme() {
+    try {
+      var saved = localStorage.getItem(THEME_KEY);
+      return (saved === 'light' || saved === 'dark') ? saved : 'auto';
+    } catch (e) {
+      return 'auto';
+    }
+  }
+
+  function storeTheme(mode) {
+    try {
+      if (mode === 'auto') localStorage.removeItem(THEME_KEY);
+      else localStorage.setItem(THEME_KEY, mode);
+    } catch (e) { /* 保存できなくても表示自体は切り替わる */ }
+  }
+
+  /** いま実際にダーク表示になっているか */
+  function isDarkActive() {
+    return themeMode === 'dark' || (themeMode === 'auto' && darkQuery.matches);
+  }
+
+  function applyTheme() {
+    var isDark = isDarkActive();
+
+    if (themeMode === 'auto') document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme', themeMode);
+
+    // ハイライトの配色は CSS 変数で追随しないので、読み込み済みの 2 枚を切り替える
+    if (els.hljsLight) els.hljsLight.media = isDark ? 'not all' : 'all';
+    if (els.hljsDark) els.hljsDark.media = isDark ? 'all' : 'not all';
+
+    var label = THEME_LABEL[themeMode];
+    els.themeToggle.textContent = label.icon;
+    els.themeToggle.title = label.text + '（クリックで切替）';
+    els.themeToggle.setAttribute('aria-label', label.text);
+
+    rerenderMermaid();
+  }
+
+  function cycleTheme() {
+    themeMode = THEME_ORDER[(THEME_ORDER.indexOf(themeMode) + 1) % THEME_ORDER.length];
+    storeTheme(themeMode);
+    applyTheme();
+  }
 
 
   // ---------- サーバ呼び出し ----------
@@ -341,12 +403,39 @@
     var nodes = Array.prototype.slice.call(els.document.querySelectorAll('pre.mermaid'));
     if (nodes.length === 0) return;
 
+    // 描画すると中身が SVG に置き換わるので、テーマ切替時の再描画用に元の定義を退避する
+    nodes.forEach(function (node) {
+      node.setAttribute('data-mermaid-src', node.textContent);
+    });
+    runMermaid(nodes, token);
+  }
+
+  /** テーマが変わったら、退避しておいた定義から図を描き直す */
+  function rerenderMermaid() {
+    var nodes = Array.prototype.slice.call(
+      els.document.querySelectorAll('pre.mermaid[data-mermaid-src]'));
+    if (nodes.length === 0) return;
+
+    nodes.forEach(function (node) {
+      node.classList.remove('is-error');
+      node.removeAttribute('data-processed');
+      node.textContent = node.getAttribute('data-mermaid-src');
+    });
+    runMermaid(nodes, renderToken);
+  }
+
+  function runMermaid(nodes, token) {
     mermaidReady.then(function (mermaid) {
       if (token !== renderToken) return;
       if (!mermaid) {
         nodes.forEach(function (node) { node.classList.add('is-error'); });
         return;
       }
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: isDarkActive() ? 'dark' : 'default',
+        fontFamily: 'inherit'
+      });
       return mermaid.run({ nodes: nodes, suppressErrors: true });
     }).catch(function (err) {
       if (token !== renderToken) return;
@@ -447,11 +536,21 @@
   });
   els.scrim.addEventListener('click', closeSidebar);
 
+  els.themeToggle.addEventListener('click', cycleTheme);
+
+  // 自動のときだけ OS 側の変更に追随する
+  var onSystemThemeChange = function () {
+    if (themeMode === 'auto') applyTheme();
+  };
+  if (darkQuery.addEventListener) darkQuery.addEventListener('change', onSystemThemeChange);
+  else if (darkQuery.addListener) darkQuery.addListener(onSystemThemeChange);
+
 
   // ---------- 起動 ----------
 
   window.addEventListener('hashchange', handleRoute);
 
+  applyTheme();
   setDocumentState('読み込み中…');
   loadListing(null).then(function (listing) {
     rootFolderId = listing.breadcrumb[0].id;

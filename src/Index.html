@@ -4,8 +4,25 @@
   <base target="_top">
   <meta charset="utf-8">
 
-  <link rel="stylesheet"
+  <!-- 保存済みのテーマを描画前に反映して、切り替わりのちらつきを防ぐ。
+       'auto' のときは属性を付けず、CSS 側の prefers-color-scheme に任せる。 -->
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('markdown-viewer:theme');
+        if (saved === 'light' || saved === 'dark') {
+          document.documentElement.setAttribute('data-theme', saved);
+        }
+      } catch (e) { /* localStorage が使えない環境では自動判定に任せる */ }
+    })();
+  </script>
+
+  <!-- ハイライトのテーマは両方読み込み、media 属性で有効な方を切り替える。
+       disabled 属性と違い、あらかじめ取得されるので切替時に一瞬素の表示にならない。 -->
+  <link id="hljs-light" rel="stylesheet" media="all"
         href="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11/styles/github.min.css">
+  <link id="hljs-dark" rel="stylesheet" media="not all"
+        href="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11/styles/github-dark.min.css">
   <?!= include('Stylesheet'); ?>
 
   <script src="https://cdn.jsdelivr.net/npm/marked@15/marked.min.js"></script>
@@ -13,10 +30,11 @@
   <script src="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11/highlight.min.js"></script>
 
   <!-- Mermaid 11 は ESM 配布。module script は body 末尾の通常スクリプトより
-       あとに実行されるので、読み込み完了をイベントで通知する。 -->
+       あとに実行されるので、読み込み完了をイベントで通知する。
+       theme は描画のたびに initialize し直すので、ここでは指定しない。 -->
   <script type="module">
     import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
-    mermaid.initialize({ startOnLoad: false, theme: 'default', fontFamily: 'inherit' });
+    mermaid.initialize({ startOnLoad: false, fontFamily: 'inherit' });
     window.mermaid = mermaid;
     window.dispatchEvent(new Event('mermaid-ready'));
   </script>
@@ -26,6 +44,7 @@
   <header class="topbar">
     <button id="menu-toggle" class="icon-button" type="button" aria-label="ファイル一覧を開く">☰</button>
     <nav id="breadcrumb" class="breadcrumb" aria-label="現在の場所"></nav>
+    <button id="theme-toggle" class="icon-button" type="button" aria-label="表示テーマ"></button>
   </header>
 
   <div class="layout">

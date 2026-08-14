@@ -1,13 +1,51 @@
 <style>
+/* テーマは 3 状態。data-theme 属性が付いていればそれを優先し、
+   付いていなければ OS の prefers-color-scheme に従う。 */
+
 :root {
+  color-scheme: light;
   --bg: #ffffff;
   --bg-subtle: #f6f8fa;
   --border: #d0d7de;
   --text: #1f2328;
   --text-muted: #656d76;
   --accent: #0969da;
+  --danger: #cf222e;
+  --hover: rgba(0, 0, 0, 0.05);
+  --selected: rgba(9, 105, 218, 0.1);
+  --scrim: rgba(0, 0, 0, 0.35);
   --sidebar-width: 280px;
   --topbar-height: 48px;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0d1117;
+  --bg-subtle: #161b22;
+  --border: #30363d;
+  --text: #e6edf3;
+  --text-muted: #9198a1;
+  --accent: #4493f8;
+  --danger: #f85149;
+  --hover: rgba(255, 255, 255, 0.07);
+  --selected: rgba(68, 147, 248, 0.16);
+  --scrim: rgba(0, 0, 0, 0.55);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0d1117;
+    --bg-subtle: #161b22;
+    --border: #30363d;
+    --text: #e6edf3;
+    --text-muted: #9198a1;
+    --accent: #4493f8;
+    --danger: #f85149;
+    --hover: rgba(255, 255, 255, 0.07);
+    --selected: rgba(68, 147, 248, 0.16);
+    --scrim: rgba(0, 0, 0, 0.55);
+  }
 }
 
 * { box-sizing: border-box; }
@@ -44,14 +82,27 @@ body {
 }
 
 .icon-button {
-  display: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 1px solid var(--border);
   background: var(--bg);
+  color: inherit;
   border-radius: 6px;
   font-size: 16px;
   line-height: 1;
   padding: 6px 10px;
   cursor: pointer;
+}
+
+.icon-button:hover { background: var(--hover); }
+
+/* サイドバーの開閉はスマホ幅でのみ使う */
+#menu-toggle { display: none; }
+
+#theme-toggle {
+  flex: 0 0 auto;
+  margin-left: auto;
 }
 
 .breadcrumb {
@@ -126,10 +177,10 @@ body {
   cursor: pointer;
 }
 
-.listing-item:hover { background: rgba(0, 0, 0, 0.05); }
+.listing-item:hover { background: var(--hover); }
 
 .listing-item.is-active {
-  background: rgba(9, 105, 218, 0.1);
+  background: var(--selected);
   font-weight: 600;
 }
 
@@ -164,7 +215,7 @@ body {
 }
 
 .state.is-error {
-  color: #cf222e;
+  color: var(--danger);
   white-space: pre-wrap;
 }
 
@@ -282,7 +333,7 @@ body {
 .markdown-body pre.mermaid svg { max-width: 100%; height: auto; }
 
 .markdown-body pre.mermaid.is-error {
-  color: #cf222e;
+  color: var(--danger);
   text-align: left;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -295,12 +346,12 @@ body {
 .scrim {
   position: fixed;
   inset: var(--topbar-height) 0 0 0;
-  background: rgba(0, 0, 0, 0.35);
+  background: var(--scrim);
   z-index: 9;
 }
 
 @media (max-width: 900px) {
-  .icon-button { display: block; }
+  #menu-toggle { display: inline-flex; }
 
   .sidebar {
     position: fixed;
