@@ -7,10 +7,14 @@ Markdown Viewer は Google Apps Script (GAS) の Web アプリとして動く、
 
 - [レンダリングの仕組み](./rendering-pipeline.md) — Markdown を画面に出すまで
 - [パス解決の仕組み](./path-resolution.md) — 相対パスを Drive 上のファイルに対応づける
+- [システム構成図](./system-configuration.md) — 実行環境、コンポーネント、データフローと権限境界
 
 ---
 
 ## 全体像
+
+ここでは主要な 3 層だけを示す。Script Properties、User Cache、CDN を含む
+詳細な配置と接続は [システム構成図](./system-configuration.md) を参照。
 
 ```mermaid
 flowchart LR

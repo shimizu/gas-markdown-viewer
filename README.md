@@ -14,6 +14,7 @@ Google ドライブの **マイドライブ直下「マークダウン」フォ�
 
 | ドキュメント | 内容 |
 | --- | --- |
+| [システム構成図](docs/system-configuration.md) | 実行環境、コンポーネント接続、文書表示のデータフロー、権限境界 |
 | [アーキテクチャ](docs/architecture.md) | 全体構成、ファイルの責務、サーバ API、状態管理、GAS の制約と設計判断 |
 | [レンダリングの仕組み](docs/rendering-pipeline.md) | Markdown → HTML の変換パイプライン、Mermaid / 画像 / リンクの扱い |
 | [パス解決の仕組み](docs/path-resolution.md) | 相対パスを Drive 上のファイルに対応づけるアルゴリズム |
